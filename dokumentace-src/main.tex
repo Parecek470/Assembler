@@ -1,0 +1,291 @@
+\documentclass[12pt,a4paper]{article}
+
+
+\usepackage[czech]{babel}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{amsmath}
+\usepackage{geometry}
+\usepackage{float}
+\usepackage{svg}
+\usepackage{listings}
+\usepackage{microtype}
+
+\geometry{
+  a4paper,
+  left=25mm,
+  right=25mm,
+  top=25mm,
+  bottom=25mm,
+}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    urlcolor=cyan,
+}
+
+\begin{document}
+
+\begin{titlepage}
+    \begin{flushleft}
+        \includesvg{logo.svg}
+    \end{flushleft}
+  \centering
+  \vspace{7cm}
+    
+    {\Large \textbf{Semestrální práce - KIV/PC}}
+    
+    \vspace{1cm}
+    
+    {\Huge \textbf{Assembler procesoru architektury MICS}}
+    
+    \vfill 
+    
+    \begin{flushleft}
+        \textbf{Student:} Marek Mänzel
+        
+        \textbf{Osobní číslo:}  A23B0227P
+        
+        \textbf{Email:}  manzel@students.zcu.cz
+        
+        \textbf{Datum:}  03. 01. 2026
+    \end{flushleft}
+
+\end{titlepage}
+
+\tableofcontents
+\clearpage
+
+
+\section{Zadání} \label{zadani}
+Naprogramujte v ANSI C přenositelnou konzolovou aplikaci, která bude fungovat jako překladač jazyka symbolických adres teoretického/virtuálního počítače označeného jako K's Machine (KM), tento počítač funguje s procesorem architektury MICS. Podrobný popis zmíněného počítače a originální zadání lze najít \href{https://www.kiv.zcu.cz/studies/predmety/pc/data/works/sw2025-01.pdf}{ zde.}
+\subsection{Spuštění programu}
+Assembler se bude spouštět příkazem:
+
+\texttt{\$ kmas.exe} $\langle$\textit{program v jsa}\texttt{.kas}$\rangle$ \big[$\langle$\textit{spustitelný soubor}[\texttt{.kmx}]$\rangle$\big] [\texttt{-v}] [\texttt{-i}]
+
+\begin{itemize}
+    \item Parametr $\langle$\textit{program v jsa}\texttt{.kas}$\rangle$ je jediný povinný parametr a reprezentuje název vstupního souboru. Přípona \texttt{.kas} musí být vždy uvedena.
+
+    \item Parametr $\langle$\textit{spustitelný soubor}\texttt{.kas}$\rangle$ je nepovinný parametr a reprezentuje název výstupního binárního spustitelného souboru. Do tohoto souboru bude uložena sekvence přeložených strojových instrukcí procesoru KM. Není-li tento parametr součástí příkazu, program směruje výstup do souboru pojmenovaného stejně jako vstupní soubor s příponou \texttt{.kmx}.
+
+    \item Přepínač [\texttt{-v}] aktivuje režim výpisu diagnostických informací.
+
+    \item Přepínač [\texttt{-i}] aktivuje režim výpisu každé přeložené strojové instrukce ve formátu popsaném v \href{https://www.kiv.zcu.cz/studies/predmety/pc/data/works/sw2025-01.pdf}{originálním zadání}.
+    
+\end{itemize}
+
+\subsection{Výstup programu}
+Program v průběhu překladu neočekává vstup uživatele, jediné jak uživatel může ovlivnit chování programu je zmíněno v předešlé kapitole. Výjimkou jsou závažné chybové stavy, ty uživatele budou informovat hlášením v anglickém jazyce (do proudu stderr) a následně vynutí ukončení programu. Návratové hodnoty jsou popsány v tabulce.
+
+\begin{figure}[H]\label{errcodes}
+  \centering
+  \includegraphics[width=0.6\linewidth]{error_codes.png}
+  \caption{Tabulka návratových hodnot.}
+\end{figure}
+
+    
+\clearpage
+
+\section{Analýza úlohy}
+Úloha spočívá ve vytvoření přenositelného programu v ANSI C, který bude fungovat jako assembler pro teoretický/virtuální počítač architektury MICS. Program přečte zdrojový kód napsaný v jazyku symbolických adres, provede analýzu a vygeneruje spustitelný soubor ve formátu KMX.
+\subsection{Identifikované problémy a jejich řešení}
+\subsubsection{Segmenty pro data a kód}
+Počítač používá harvardskou architekturu respektive rozděluje program na datový \mbox{a kódový} segment, ale zdrojový soubor tuto vlastnost nedodržuje a můžou se libovolně střídat direktivy .DATA a .CODE. Assembler musí být schopný si tyto segmenty rozdělit při analýze a správně zapsat do vnitřních struktur pro generování validního spustitelného souboru. Tento problém lze vyřešit jen jedním způsobem a to je interní struktura, která bude reagovat na průchod zdrojovým souborem a posouvat ukazatele zvlášť pro datový a kódový segment, tento přístup umožnuje následně jednoznačně identifikovat adresu každého prvku v obou segmentech.
+\subsubsection{Dopředné reference}
+ Ve zdrojovém kódu se vyskytují návěští (např. @LBubbleForInit:) a názvy proměnných (např. swapped). Může se stát, že instrukce bude odkazovat na návěští, které bude definováno později v kódu (dopředná reference). Assembler jim musí ale přiřadit správnou adresu v daných segmentech. 
+ Jedno z možných řešení by bylo ukládat všechny návěští a~proměnné do tabulky symbolů obsahující jejich název a adresu, zároveň všechny parametry instrukcí, které odkazují na symboly, třeba zatím neznámé, by bylo vyhrazeno pouze místo na budoucí doplnění a zapsány do tabulky oprav. Po veškerém zpracování by se pak podle tabulky oprav na vyhrazená místa přiřadily správné adresy. Druhý přístup je odlišný v~tom, že zdrojový kód bude číst dvakrát, ale vystačí si jen s tabulkou symbolů. Tento přístup umožňuje opakované použití kódu, jak bude naznačeno v třetí kapitole.
+ \subsubsection{Různé délky instrukcí}
+ Procesor nemá pevně dané délky instrukcí. Opcode instrukce je vždy 1 byte ale je následována parametry s variabilní délkou 0 až 5 bytů. Například NOP nemá parametr zabere tedy 1 byte, ale MOV může mít jako parametr 2 registry nebo registr a im32 hodnotu, takže může zabrat 3 nebo 6 bytů. Problém je v tom, že kdyby instrukce byly vždy stejně dlouhé podstatně by to usnadnilo kód, takhle to jen vede k nepříjemnému větvení kódu.
+
+\subsubsection{Méně závažné problémy}
+     Skokové instrukce (např. JNE) mohou skákat na relativní adresu. Pro výpočet potřebuje assembler adresu této instrukce i cílovou adresu. Vyžaduje obě adresy na byte přesně. Dále se v datovém segmentu musí alokovat správný počet bytů pro BYTE, DWORD a obzvlášť pro DUP, který požaduje alokovat opakovanou sekvenci bytů. Řešit to lze vytvořením pseudoinstrukcí, které by v datovém segmentu alokovaly správný počet bytů.
+
+
+
+
+\section{Popis implementace}
+Program je rozdělený na dvě hlavní části. První část je implementována v souboru main.c, řeší argumenty z příkazové řádky a přípravu hlavních struktur pro assembler. Druhá část je samotný assembler, který je naimplementovaný v souboru parse.c a funguje na princip dvou průchodů. Účel prvního průchodu je identifikovat offsety všech proměnných a adresy návěští, ty se následně ukládají do tabulky symbolů. Druhý průchod už generuje finální binární podobu výstupu pomocí tabulky z prvního průchodu. Na závěr se vše z interní struktury zapíše do souboru s požadovanou hlavičkou \uv{KMX} + 4 byty (délka datového segmentu), následuje celý datový segment, kódový segment a ukončující byte 0x00.
+
+\subsection{kmas.h}
+Tento soubor obsahuje globální definice konstant a struktur. Jednou z hlavních struktur je ProgramConfig pro uchování informací o parametrech z příkazové řádky.
+\begin{lstlisting}
+typedef struct
+{
+    char input_file[MAX_PATH_LENGTH];
+    char output_file[MAX_PATH_LENGTH];
+    int verbose;
+    int instructions;
+} ProgramConfig;
+\end{lstlisting}
+Další důležitou strukturou je AssemblerState pro ukládání jednotlivých segmentů a nalezených symbolů. Dále obsahuje ukazatele na aktuální adresy v segmentech.
+\label{AssemblerState}
+\begin{lstlisting}
+typedef struct
+{
+    const ProgramConfig *config;
+
+    unsigned char *data_segment;
+    int ds_size;
+
+    unsigned char *code_segment;
+    int cs_size;
+
+    Symbol *symbol_table;
+    int symbols_count;
+    int symbols_capacity;
+
+} AssemblerState;
+\end{lstlisting} 
+\clearpage
+\subsection{main.c}
+Tato část programu řeší správné načtení argumentů z příkazové řádky, kontrolu formátu vstupního a výstupního souboru, popřípadě generování názvu výstupního souboru a správa paměti. 
+
+\subsection{parser.c} 
+Parser je hlavní část programu, který pokrývá veškerou funkcionalitu assembleru pomocí funkce process\_translation řídící celý překlad. Přípravuje soubory, spouští průchod zdrojového souboru (funkcí \hyperref[pass]{pass}) a zapisuje finální interní struktury \hyperref[AssemblerState]{AssemblerState} do výstupního souboru. Většina funkcí přebírá jako parametr ukazatel na tuto strukturu, proto v nich nebude zmíněn, stejně jako parametr line\_number nikterak neovlivňuje funkcionalitu a je pouze pro režim instructions nebo verbose.
+
+
+\subsubsection{Funkce pass} \label{pass}
+Funkce čte vstupní soubor předaný parametrem FILE *input řádek po řádce a detekuje segmenty. Podle toho volá funkce \hyperref[parsedataline]{parse\_data\_line} a \hyperref[parsecodeline]{parse\_code\_line}, odstraňuje komentáře a netisknutelné znaky. Parametr int pass určuje o kolikátý průchod se jedná, pouze pro předání do hlubších funkcí.
+
+
+\subsubsection{Funkce parse\_data\_line} \label{parsedataline}
+Funkce má na starosti deklaraci proměnných. Kontroluje jestli proměnná má název, rozlišuje typy na DB/BYTE a DW/DWORD (4 byty), detekuje klíčové slovo DUP pro vytvoření polí a převádí text na čísla a řetězce na ASCII hodnoty. Následně vše zapíše do datového segmentu funkcí \hyperref[appendbytes]{append\_bytes}. Detekované proměnné se pouze v prvním průchodu zapisují do tabulky symbolů funkcí add\_symbol, přesněji jejich název a offset.
+
+
+\subsubsection{Funkce parse\_code\_line} \label{parsecodeline}
+Nejsložitější část parseru je funkce parse\_code\_line, jež detekuje návěští a připravuje instrukce (oddělí název instrukce a její argumenty) pro \hyperref[parseinstruction]{parse\_instruction}. V prvním průchodu se ukládá název návěští a aktuální adresa do tabulky symbolů.
+
+\clearpage
+
+\subsubsection{Funkce parse\_instruction} \label{parseinstruction}
+V této funkci se argumenty předané parametrem char *args\_str identifikují funkcí parse\_operand pro zjištění typu operandu (registr, hodnota, offset, label) a následně se generují opkódy podle jména instrukce (parametr char *instruction\_name). Zpracování instrukcí je rozděleno na čtyři sekce:
+\begin{enumerate}
+    \item Instrukce bez argumentů jsou rovnou zapsané do kódového segmentu.
+    \item Instrukce s jedním argumentem (vždy registrem) můžou být také rovnou zapsané.
+    \item Instrukce s dvěma argumenty (např. ADD) se podle argumentů rozlišují na:
+    \begin{itemize}
+        \item instrukce reg, im32 může zapsat rovnou dva byty ale musí vytvořit i místo pro budoucí im32 
+        \item instrukce reg, reg může zapsat tři byty 
+    \end{itemize}
+    \item Instrukce skoků mají převážně argument typu im32, pro něž se vytvoří místo zapsáním 5 bytů v kódovém segmentu. Vyjimkou jsou instrukce JMP a CALL, které jsou řešené na stejný princip jako v sekci 3.
+    
+\end{enumerate}
+Po identifikaci opkódu jsou argumenty vždy kontrolovány a v případě chyby vrací error kód podle \hyperref[errcodes]{tabulky návratových hodnot.} Do segmentů se byty zapisují funkcí \hyperref[appendbytes]{append\_bytes}. V druhém průchodu je kompletně naplněná tabulka symbolů takže kde se vynechávalo místo pro imm32 hodnoty jsou doplněny vypočtené adresy.
+
+\subsubsection{Funkce append\_bytes}\label{appendbytes}
+Zapíše do segmentu určeného parametrem SegmentType segment odpovídající počet bytů (parametr int bytes) s hodnotou předanou v int value. Funkce využívá bitové operace, aby byl dodržen malý endian.
+
+\subsubsection{Funkce generate\_output}
+Finální funkce která zapíše binární sekvenci do výstupního souboru.
+
+\subsection{Pomocné soubory}
+Soubor opcode.h obsahuje pouze přepsané opkódy pro instrukce. Pomocný soubor utils.c pro spravování řetězců, přesněji odstranění komentářů a netisknutelných znaků ze začátku a konce řádku.
+
+\clearpage
+
+
+\section{Uživatelská příručka}
+\subsection{Překlad}
+Pro překlad je zapotřebí mít nainstalovaný běžný překladač který zvládne standard ANSI C, dobrá volba je \href{https://gcc.gnu.org/}{gcc} nebo \href{https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170}{Microsoft Visual C/C++}, pro usnadnění překladu lze použít i nástroj make pro windows stáhnutelný na tomto \href{https://gnuwin32.sourceforge.net/packages/make.htm}{odkaze}. Na linuxu lze nainstalovat přikazem:
+\begin{verbatim}
+sudo apt install make
+\end{verbatim}
+Když je nástroj make nainstalován, stačí do příkazové řádky v kořenovém adresáři napsat:
+\begin{verbatim}
+make   
+\end{verbatim}
+nebo na windows:
+\begin{verbatim}
+make -f makefile.win
+\end{verbatim}
+Výsledek by měl vypadat jako na obrázku.
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\textwidth]{showcase.png}
+  \caption{Úspěšné přeložení nástrojem make na windows.}
+\end{figure}
+
+\subsection{Spuštění}
+Pro spuštění je potřeba už jen soubor obsahující zdrojový kód v jazyce symbolických adres. Program se spustí příkazem definovaným v kapitole \ref{zadani}. Ukázka běhu:
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\textwidth]{shocase-instructions.png}
+  \caption{Ukázka běhu programu s argumentem -i}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\textwidth]{showcase-verbose.png}
+  \caption{Ukázka běhu programu s argumentem -v}
+\end{figure}
+
+
+\subsection{Vstupní a výstupní formáty}
+Podrobný popis formátů lze najít v \href{https://www.kiv.zcu.cz/studies/predmety/pc/data/works/sw2025-01.pdf}{ originálním zadání.}
+Zdrojový kód v jazyce symbolických adres lze napsat v jakémkoliv textovém editoru. Začíná direktivou .KMA, za níž hned musí být označen segment direktivou .DATA nebo .CODE. V datovém segmentu lze opakovaně použít následující příkazy definující objekty:
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.6\linewidth]{datasegmentdef.png}
+    \caption{Příkazy pro definici objektů v datovém segmentu.}
+\end{figure}
+Kódový segment pak obsahuje instrukce procesoru KM následovaný jejími parametry. Existují čtyři typy parametrů: registr, číslo, OFFSET [proměnná], @[jméno návěští]. Mimo instrukce se tedy v kódovém segmentu mohou vyskytovat i návěští, začínají znakem \uv{@} a~končící dvojtečkou. Ukázka zdrojového souboru:
+
+\begin{verbatim}
+.KMA
+.DATA
+        var1 DWORD ?
+        arr1 DW 0,1,2,3,4
+        arr2 DWORD 100 DUP(?)
+        str1 DB "Hello, assembler!",0
+        str2 BYTE 20 DUP(0), 1
+.CODE
+        MOV     A, 1
+        STOR    A, OFFSET swapped
+        MOV     D, OFFSET array
+        ADD     D, 8
+        JMP     @END
+@END:
+        HALT
+\end{verbatim}
+\clearpage
+Výstupní binární soubor si na linuxu můžete prohlédnout příkazem:
+
+\begin{verbatim}
+    hexdump vystup.kmx
+\end{verbatim}
+Na windows lze použít Notepad++ s pluginem pro HEX-editor. 
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\linewidth]{outputfile-showcase.png}
+    \caption{Ukázka výstupního souboru pomocí Notepad++}
+\end{figure}
+
+Výstupní soubor začíná hlavičkou, ve které je signatura tří znaků \uv{K}, \uv{M}, \uv{X}, bezprostředně následuje 4-bytové číslo reprezentující délku datového segmentu. Poté následuje obsah datového segmentu programu. Kódový segment je znovu bezprostředně za předešlým segmentem a následně ukončen bytem s hodnotou 0. 
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{structureofoutput.png}
+    \caption{Grafické znázornění uspřádání binárního souboru formátu KMX. \newline (z původního zadání)}
+\end{figure}
+
+
+\clearpage
+
+\section{Závěr}
+Cílem semestrální práce bylo navrhnout a implementovat překladač symbolických adres do spustitelného binárního souboru pro teoretický počítač. Výsledkem je funkční konzolová aplikace, spustitelná na platformách Linux a Windows, napsaná v jazyce ANSI C, která je schopná lexikální a syntaktické analýzy zdrojového kódu (.kas), podle kterého vygeneruje binární formát (.kmx). Assembler využívá dvou průchodů, což řeší problém dopředných referencí a prací s proměnnými v datovém segmentu. 
+
+Během implementace jsem musel řešit několik zásadních problémů, nejzávažnější problém byl s výpočtem skokových instrukcí a výpočet relativních skoků. Za zmínku stojí robustnost vůči netisknutelným znakům a správné určení délky instrukce, přičemž první průchod správně vytvoří rezervované místo pro im32 hodnoty a druhý průchod na stejném místě zapíše správné adresy. 
+
+Jako možné vylepšení se nabízí efektivnější tabulka symbolů implementována jako hashovací tabulka, pro rychlejší přístup k symbolům ve větších programech. Dále by bylo vhodné implementovat detailnější chybové hlášky které by mohly navrhovat opravy a ne jen sdělit chybu. 
+
+
+\clearpage
+
+
+
+\end{document}
